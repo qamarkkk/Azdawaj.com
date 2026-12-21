@@ -6,9 +6,6 @@
       "distribution": "internal",
       "android": { "buildType": "apk" }
     },
-    "Preview ": {
-      "extends": "preview"
-    },
     "production": {
       "node": "22.16.0",
       "android": { "buildType": "app-bundle" }
