@@ -6,8 +6,20 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "android": {"package": "com.azdawaj.app", "versionCode": 1},
-    "plugins": ["expo-router"],
-    "experiments": {"typedRoutes": true}
+    "android": {
+      "package": "com.azdawaj.app",
+      "versionCode": 1
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "aa36376b-d349-40ec-9bfe-e54159b32c60"
+      }
+    }
   }
 }
