@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useRouter } from "expo-router";
 import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 
@@ -23,6 +24,7 @@ type DiscoverProfile = {
 };
 
 export default function HomeScreen() {
+  const router = useRouter();
   const { user, signOut } = useAuth();
   const userId = user?.id;
 
@@ -226,6 +228,12 @@ export default function HomeScreen() {
             </View>
           )}
         </View>
+
+        {user && (
+          <TouchableOpacity style={s.matchesBtn} onPress={() => router.push("/matches")}>
+            <Text style={s.matchesBtnText}>♥  Your Matches</Text>
+          </TouchableOpacity>
+        )}
 
         {screen === "welcome" && (
           <View style={s.card}>
@@ -482,6 +490,19 @@ const s = StyleSheet.create({
   signOut: {
     color: "#B18B43",
     fontSize: 11,
+    fontWeight: "800",
+  },
+  matchesBtn: {
+    marginTop: 14,
+    backgroundColor: "#145B3B",
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 22,
+    alignSelf: "center",
+  },
+  matchesBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
     fontWeight: "800",
   },
   card: {
