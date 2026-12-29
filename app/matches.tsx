@@ -107,7 +107,7 @@ export default function MatchesScreen() {
             onPress={() =>
               router.push({
                 pathname: "/chat/[matchId]",
-                params: { matchId: m.match_id, otherName: m.other_display_name },
+                params: { matchId: m.match_id, otherName: m.other_display_name, otherUserId: m.other_user_id },
               })
             }
           >

@@ -120,9 +120,10 @@ function ChatPhoto({ path }: { path: string }) {
 
 export default function ChatScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ matchId?: string; otherName?: string }>();
+  const params = useLocalSearchParams<{ matchId?: string; otherName?: string; otherUserId?: string }>();
   const matchId = String(params.matchId ?? "");
   const otherName = String(params.otherName ?? "Chat");
+  const otherUserId = String(params.otherUserId ?? "");
 
   const { user } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -134,6 +135,10 @@ export default function ChatScreen() {
   const [actionBusy, setActionBusy] = useState(false);
   const [otherTyping, setOtherTyping] = useState(false);
   const [viewOnceUrl, setViewOnceUrl] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
   const listRef = useRef<FlatList<Message>>(null);
   const typingChannelRef = useRef<any>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -399,6 +404,71 @@ export default function ChatScreen() {
     return <Text style={s.status}>{item.read_at ? "Seen" : "Sent"}</Text>;
   }
 
+function openMenu() {
+  Alert.alert(
+    "Options",
+    "Choose an action",
+    [
+      { text: "Cancel", style: "cancel" },
+      { text: "Report user", onPress: () => setReportOpen(true) },
+      { text: "Block user", style: "destructive", onPress: () => confirmBlock() },
+    ]
+  );
+}
+
+function confirmBlock() {
+  Alert.alert(
+    "Block user?",
+    "You will no longer see each other, and you cannot chat or match again.",
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Block",
+        style: "destructive",
+        onPress: async () => {
+          const sb = supabase;
+          if (!sb || !otherUserId) return;
+          const { error } = await sb.rpc("block_user", { p_target_user: otherUserId });
+          if (error) {
+            Alert.alert("Block failed", error.message);
+            return;
+          }
+          router.replace("/matches");
+        },
+      },
+    ]
+  );
+}
+
+async function submitReport() {
+  const sb = supabase;
+  if (!sb || !otherUserId) return;
+  const reason = reportReason.trim();
+  const details = reportDetails.trim();
+  if (reason.length < 3 || reason.length > 80) {
+    Alert.alert("Invalid reason", "Reason must be between 3 and 80 characters.");
+    return;
+  }
+  if (details.length > 2000) {
+    Alert.alert("Details too long", "Details must be 2000 characters or fewer.");
+    return;
+  }
+  setReportBusy(true);
+  const { error } = await sb.rpc("report_user", {
+    p_target_user: otherUserId,
+    p_reason: reason,
+    p_details: details,
+  });
+  setReportBusy(false);
+  if (error) {
+    Alert.alert("Report failed", error.message);
+    return;
+  }
+  setReportOpen(false);
+  setReportDetails("");
+  setReportReason("");
+  Alert.alert("Report submitted", "Thank you. Our moderators will review this user.");
+}
   return (
     <SafeAreaView style={s.safe}>
       <View style={s.header}>
@@ -409,7 +479,9 @@ export default function ChatScreen() {
           <Text style={s.title} numberOfLines={1}>{otherName}</Text>
           {otherTyping && <Text style={s.typing}>typing…</Text>}
         </View>
-        <View style={{ width: 28 }} />
+        <TouchableOpacity onPress={openMenu} style={s.menuBtn}>
+          <Text style={s.menuDots}>⋮</Text>
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView
@@ -543,6 +615,56 @@ export default function ChatScreen() {
           </View>
         </View>
       </Modal>
+
+      <Modal
+        visible={reportOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReportOpen(false)}
+      >
+        <View style={s.modalOverlay}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>Report this user</Text>
+            <Text style={s.reportLabel}>Reason</Text>
+            <TextInput
+              style={s.reportInput}
+              value={reportReason}
+              onChangeText={setReportReason}
+              placeholder="Harassment, Fake profile, Spam"
+              placeholderTextColor="#82958A"
+            />
+            <Text style={s.reportLabel}>Details (optional)</Text>
+            <TextInput
+              style={[s.reportInput, s.reportMultiline]}
+              value={reportDetails}
+              onChangeText={setReportDetails}
+              placeholder="Describe what happened..."
+              placeholderTextColor="#82958A"
+              multiline
+            />
+            <View style={s.reportActions}>
+              <TouchableOpacity
+                style={s.reportCancel}
+                onPress={() => setReportOpen(false)}
+                disabled={reportBusy}
+              >
+                <Text style={s.reportCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.reportSubmit}
+                onPress={submitReport}
+                disabled={reportBusy}
+              >
+                {reportBusy ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={s.reportSubmitText}>Submit</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -653,4 +775,37 @@ const s = StyleSheet.create({
     borderRadius: 12,
   },
   modalCloseText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
+menuBtn: { width: 28, alignItems: "center" },
+menuDots: { fontSize: 26, color: "#145B3B", fontWeight: "700", lineHeight: 26 },
+reportLabel: { alignSelf: "flex-start", color: "#315C43", fontSize: 12, fontWeight: "800", marginTop: 10, marginBottom: 6 },
+reportInput: {
+  width: "100%",
+  borderWidth: 1,
+  borderColor: "#DCE8DE",
+  backgroundColor: "#F8FAF8",
+  borderRadius: 12,
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+  fontSize: 14,
+  color: "#174B35",
+},
+reportMultiline: { minHeight: 90, textAlignVertical: "top" },
+reportActions: { flexDirection: "row", gap: 10, marginTop: 16, width: "100%" },
+reportCancel: {
+  flex: 1,
+  paddingVertical: 12,
+  borderRadius: 12,
+  borderWidth: 1,
+  borderColor: "#B8CEBB",
+  alignItems: "center",
+},
+reportCancelText: { color: "#286344", fontWeight: "700" },
+reportSubmit: {
+  flex: 1,
+  paddingVertical: 12,
+  borderRadius: 12,
+  backgroundColor: "#145B3B",
+  alignItems: "center",
+},
+reportSubmitText: { color: "#FFFFFF", fontWeight: "800" },
 });
