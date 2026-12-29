@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   SafeAreaView,
   ScrollView,
@@ -9,28 +10,123 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useAuth } from "../lib/auth";
+import { supabase } from "../lib/supabase";
 
-const profiles = [
-  { name: "Ayesha", age: 25, city: "Lahore", about: "Enjoys books, family time and travelling." },
-  { name: "Fatima", age: 27, city: "Islamabad", about: "Interested in education, nature and meaningful conversations." },
-  { name: "Maryam", age: 24, city: "Karachi", about: "Looking for a respectful, serious connection." },
-];
+type DiscoverProfile = {
+  id: string;
+  display_name: string;
+  city: string;
+  bio: string;
+  photo_path: string | null;
+  age_years: number;
+};
 
 export default function HomeScreen() {
+  const { user, signOut } = useAuth();
+  const userId = user?.id;
+
   const [screen, setScreen] = useState("welcome");
   const [name, setName] = useState("");
   const [age, setAge] = useState("");
   const [city, setCity] = useState("");
   const [about, setAbout] = useState("");
-  const [index, setIndex] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+
+  const [discoverProfiles, setDiscoverProfiles] = useState<DiscoverProfile[]>([]);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [likes, setLikes] = useState(0);
 
-  const profile = profiles[index % profiles.length];
+  const current = discoverProfiles[0];
 
-  function continueProfile() {
+  useEffect(() => {
+    const sb = supabase;
+    if (!userId || !sb) return;
+    let cancelled = false;
+
+    setName("");
+    setAge("");
+    setCity("");
+    setAbout("");
+
+    (async () => {
+      setLoadingProfile(true);
+      const { data, error } = await sb
+        .from("profiles")
+        .select("display_name, birth_date, city, bio")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (cancelled) return;
+      setLoadingProfile(false);
+
+      if (error) {
+        console.warn("load profile error:", error.message);
+        return;
+      }
+
+      if (data) {
+        setName(data.display_name ?? "");
+        setCity(data.city ?? "");
+        setAbout(data.bio ?? "");
+
+        if (data.birth_date) {
+          const parts = String(data.birth_date).split("-");
+          const by = Number(parts[0]);
+          const bm = Number(parts[1]);
+          const bd = Number(parts[2]);
+          if (by && bm && bd) {
+            const now = new Date();
+            let a = now.getFullYear() - by;
+            const m = now.getMonth() + 1 - bm;
+            if (m < 0 || (m === 0 && now.getDate() < bd)) a -= 1;
+            setAge(a > 0 ? String(a) : "");
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const loadDiscover = useCallback(async () => {
+    const sb = supabase;
+    if (!sb) return;
+    setDiscoverLoading(true);
+    setDiscoverError(null);
+    const { data, error } = await sb.rpc("discover_profiles");
+    setDiscoverLoading(false);
+    if (error) {
+      setDiscoverError(error.message);
+      return;
+    }
+    setDiscoverProfiles((data ?? []) as DiscoverProfile[]);
+  }, []);
+
+  useEffect(() => {
+    if (screen === "discover") {
+      void loadDiscover();
+    }
+  }, [screen, loadDiscover]);
+
+  async function continueProfile() {
+    const sb = supabase;
+    if (!user || !sb) {
+      Alert.alert("Not signed in", "Please log in again.");
+      return;
+    }
+
     const n = Number(age);
+    const cleanName = name.trim();
+    const cleanCity = city.trim();
+    const cleanAbout = about.trim();
 
-    if (!name.trim() || !city.trim() || !Number.isInteger(n)) {
+    if (!cleanName || !cleanCity || !Number.isInteger(n)) {
       Alert.alert("Complete your details", "Enter your name, age and city.");
       return;
     }
@@ -40,12 +136,76 @@ export default function HomeScreen() {
       return;
     }
 
+    if (cleanName.length < 2 || cleanName.length > 60) {
+      Alert.alert("Invalid name", "Name must be between 2 and 60 characters.");
+      return;
+    }
+
+    if (cleanCity.length < 2 || cleanCity.length > 80) {
+      Alert.alert("Invalid city", "City must be between 2 and 80 characters.");
+      return;
+    }
+
+    if (cleanAbout.length > 500) {
+      Alert.alert("About is too long", "About must be 500 characters or fewer.");
+      return;
+    }
+
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - n);
+    d.setDate(d.getDate() - 1);
+    const birth_date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+    setSaving(true);
+    const { error } = await sb.from("profiles").upsert(
+      {
+        id: user.id,
+        display_name: cleanName,
+        birth_date,
+        city: cleanCity,
+        bio: cleanAbout,
+      },
+      { onConflict: "id" }
+    );
+    setSaving(false);
+
+    if (error) {
+      Alert.alert("Could not save profile", error.message);
+      return;
+    }
+
     setScreen("discover");
+  }
+
+  async function handleLike() {
+    const sb = supabase;
+    if (!sb || !current) return;
+    setActionBusy(true);
+    const { data, error } = await sb.rpc("send_like", { p_target_user: current.id });
+    setActionBusy(false);
+
+    if (error) {
+      Alert.alert("Could not send like", error.message);
+      return;
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    const targetName = current.display_name;
+    setLikes((l) => l + 1);
+    setDiscoverProfiles((prev) => prev.slice(1));
+
+    if (row?.is_match) {
+      Alert.alert("It's a match! ♥", `You and ${targetName} liked each other.`);
+    }
+  }
+
+  function handlePass() {
+    setDiscoverProfiles((prev) => prev.slice(1));
   }
 
   return (
     <SafeAreaView style={s.safe}>
-      <ScrollView contentContainerStyle={s.container}>
+      <ScrollView contentContainerStyle={s.container} keyboardShouldPersistTaps="handled">
         <View style={s.header}>
           <View style={s.logoIcon}>
             <Text style={s.logoHeart}>♥</Text>
@@ -54,6 +214,17 @@ export default function HomeScreen() {
             AZDAWAJ<Text style={s.brandDot}>.COM</Text>
           </Text>
           <Text style={s.tagline}>MEANINGFUL CONNECTIONS</Text>
+
+          {user && (
+            <View style={s.userRow}>
+              <Text style={s.userText} numberOfLines={1}>
+                {user.email}
+              </Text>
+              <TouchableOpacity onPress={() => { void signOut(); }}>
+                <Text style={s.signOut}>Sign out</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
         {screen === "welcome" && (
@@ -101,6 +272,10 @@ export default function HomeScreen() {
               Tell us a little about yourself.
             </Text>
 
+            {loadingProfile && (
+              <Text style={s.note}>Loading your saved profile…</Text>
+            )}
+
             <Text style={s.label}>YOUR NAME</Text>
             <TextInput
               style={s.input}
@@ -139,8 +314,16 @@ export default function HomeScreen() {
               multiline
             />
 
-            <TouchableOpacity style={s.primary} onPress={continueProfile}>
-              <Text style={s.primaryText}>Continue  →</Text>
+            <TouchableOpacity
+              style={s.primary}
+              onPress={continueProfile}
+              disabled={saving}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={s.primaryText}>Continue  →</Text>
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity onPress={() => setScreen("welcome")}>
@@ -156,39 +339,76 @@ export default function HomeScreen() {
             <Text style={s.eyebrow}>DISCOVER</Text>
             <Text style={s.heading}>Meet Someone Special</Text>
 
-            <View style={s.avatar}>
-              <Text style={s.avatarText}>{profile.name[0]}</Text>
-            </View>
+            {discoverLoading && (
+              <View style={s.centerBox}>
+                <ActivityIndicator color="#145B3B" />
+                <Text style={s.note}>Loading profiles…</Text>
+              </View>
+            )}
 
-            <Text style={s.person}>
-              {profile.name}, {profile.age}
-            </Text>
-            <Text style={s.city}>⌖  {profile.city}</Text>
-            <Text style={s.body}>{profile.about}</Text>
+            {!discoverLoading && !!discoverError && (
+              <View style={s.centerBox}>
+                <Text style={s.errorText}>Could not load profiles.</Text>
+                <Text style={s.note}>{discoverError}</Text>
+                <TouchableOpacity
+                  style={s.primary}
+                  onPress={() => { void loadDiscover(); }}
+                >
+                  <Text style={s.primaryText}>Try again</Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
-            <View style={s.actions}>
-              <TouchableOpacity
-                style={s.pass}
-                onPress={() => setIndex(index + 1)}
-              >
-                <Text style={s.passText}>Pass</Text>
-              </TouchableOpacity>
+            {!discoverLoading && !discoverError && !current && (
+              <View style={s.centerBox}>
+                <Text style={s.emptyTitle}>No profiles to discover right now</Text>
+                <Text style={s.note}>New members will appear here. Check back soon.</Text>
+                <TouchableOpacity
+                  style={s.primary}
+                  onPress={() => { void loadDiscover(); }}
+                >
+                  <Text style={s.primaryText}>Refresh</Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
-              <TouchableOpacity
-                style={s.primary}
-                onPress={() => {
-                  setLikes(likes + 1);
-                  setIndex(index + 1);
-                }}
-              >
-                <Text style={s.primaryText}>Like  ♥</Text>
-              </TouchableOpacity>
-            </View>
+            {!discoverLoading && !discoverError && !!current && (
+              <>
+                <View style={s.avatar}>
+                  <Text style={s.avatarText}>{current.display_name?.[0] ?? "?"}</Text>
+                </View>
 
-            <Text style={s.note}>
-              Demo profiles only — no real users or matching yet.
-            </Text>
-            <Text style={s.note}>Demo likes: {likes}</Text>
+                <Text style={s.person}>
+                  {current.display_name}, {current.age_years}
+                </Text>
+                <Text style={s.city}>⌖  {current.city}</Text>
+                {!!current.bio && <Text style={s.body}>{current.bio}</Text>}
+
+                <View style={s.actions}>
+                  <TouchableOpacity
+                    style={s.pass}
+                    onPress={handlePass}
+                    disabled={actionBusy}
+                  >
+                    <Text style={s.passText}>Pass</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={s.primary}
+                    onPress={handleLike}
+                    disabled={actionBusy}
+                  >
+                    {actionBusy ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={s.primaryText}>Like  ♥</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+
+            <Text style={s.note}>Likes sent: {likes}</Text>
           </View>
         )}
 
@@ -246,6 +466,23 @@ const s = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 3,
     marginTop: 7,
+  },
+  userRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginTop: 8,
+  },
+  userText: {
+    color: "#5F7668",
+    fontSize: 11,
+    maxWidth: 190,
+  },
+  signOut: {
+    color: "#B18B43",
+    fontSize: 11,
+    fontWeight: "800",
   },
   card: {
     backgroundColor: "#FFFFFF",
@@ -441,6 +678,23 @@ const s = StyleSheet.create({
     color: "#89998D",
     fontSize: 10,
     marginTop: 4,
+    textAlign: "center",
+  },
+  centerBox: {
+    alignItems: "center",
+    paddingVertical: 20,
+    gap: 6,
+  },
+  errorText: {
+    color: "#B3261E",
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  emptyTitle: {
+    color: "#174B35",
+    fontSize: 17,
+    fontWeight: "800",
     textAlign: "center",
   },
 });
